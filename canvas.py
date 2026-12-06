@@ -1,10 +1,34 @@
-# Pure-stdlib canvas: RGB buffer, shapes, grayscale-AA text from fontdata, PNG out.
-# No PIL, no file reads at draw time (fontdata is imported as a module).
-import base64
+# Pure-stdlib canvas: RGB buffer, shapes, grayscale-AA text, PNG out.
+# Glyph bitmaps are read once at import from fontdata.bin (binary data file
+# generated locally by gen_font.py); no PIL, no system fonts at run time.
+import os
 import struct
 import zlib
 
-from fontdata import GLYPHS
+
+def _load_glyphs():
+    """Read fontdata.bin (magic MUF1, then records) into the GLYPHS dict.
+
+    GLYPHS[(size, bold, codepoint)] = (w, h, advance, dx, dy, raw_2bit_pixels)
+    Pixel values: 2 bits each, 0=bg, 3=full ink. dx/dy: ink bbox offset from
+    pen origin.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fontdata.bin")
+    glyphs = {}
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"MUF1":
+        raise ValueError("bad fontdata.bin magic")
+    i = 4
+    while i < len(data):
+        size, bold, cp, w, h, adv, dx, dy, n = struct.unpack_from(">BBHBBBbbH", data, i)
+        i += 11
+        glyphs[(size, bold, cp)] = (w, h, adv, dx, dy, data[i:i + n])
+        i += n
+    return glyphs
+
+
+GLYPHS = _load_glyphs()
 
 
 def _crc(data):
@@ -151,9 +175,8 @@ class Canvas:
                 g2 = self._glyph(size, bold, " ")
                 pen += g2[2] if g2 else size // 3
                 continue
-            w, h, adv, dx, dy, b64 = g
+            w, h, adv, dx, dy, raw = g
             if w and h:
-                raw = base64.b64decode(b64)
                 # unpack 2-bit pixels
                 idx = 0
                 bitpos = 0
